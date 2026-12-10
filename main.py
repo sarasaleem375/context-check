@@ -1,9 +1,11 @@
-<<<<<<< HEAD
-"""Context Check v1: will this document fit in an AI model, and what will it cost?"""
+"""Context Check v2_alpha: will this document fit in an AI model, and what will it cost?"""
 import json
+import os
 import sys
 
 import requests
+from dotenv import load_dotenv
+from openai import OpenAI
 
 
 CHARS_PER_TOKEN = 4  # rule of thumb for English text
@@ -101,7 +103,6 @@ def main():
     print("Saved report.json")
 
 main()
-=======
 CHARS_PER_TOKEN = 4
 PRICE_PER_MILLION_TOKENS = 3.00
 text = input("Paste some text: ")
@@ -113,4 +114,3 @@ print(f"Characters: {chars}")
 print(f"Words: {words}")
 print(f"Estimated tokens: {tokens}")
 print(f"Estimated cost: ${cost:.6f}")
->>>>>>> 7750fd3654e68dc0ef98f6290eac5750036a1d21
