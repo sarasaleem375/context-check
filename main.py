@@ -18,6 +18,13 @@ CONTEXT_TIERS = {
     "Extra-large (1M)": 1_000_000,
 }
 
+PRICES = { # US dollars per million tokens: (input, output). Check your provider's page.
+"gemini-4-hydrogen": (1.50, 7.50), # free tier in AI Studio: this is the paid price
+"gemini-3.5-flash-lite": (0.30, 2.50),
+"gpt-5-nano": (0.05, 0.40),
+"claude-haiku-5-5": (0.10, 0.50),
+}
+
 
 def estimate_tokens(text):
     """Roughly estimate how many tokens an AI model would see in this text."""
@@ -48,7 +55,7 @@ def load_text(source):
 
 
 def build_report(source, text):
-    """Collec everything we know about the document in one dictionary."""
+    """Collect everything we know about the document in one dictionary."""
     tokens = estimate_tokens(text)
     return {
         "source": source,
@@ -65,6 +72,22 @@ def save_report(report, path="report.json"):
     with open(path, "w", encoding="utf-8") as file:
         json.dump(report, file, indent=2)
 
+def summarise(client, model, text):
+    """Ask the AI model for a short summary. Return (summary, usage)."""
+    prompt = ("Summarise this document in 5 short bullet points.\n\n"
+            f"<document>\n{text}\n</document>")
+    response = client.chat.completions.create(
+        model=model,
+        messages=[{"role": "user", "content": prompt}],
+    )
+    return response.choices[0].message.content, response.usage
+
+def cost_of(model, usage):
+    """Dollar cost of one call from the real token counts (0 if the model isn't in
+PRICES)."""
+    price_in, price_out = PRICES.get(model, (0.0, 0.0))
+    return (usage.prompt_tokens * price_in + usage.completion_tokens * price_out) 
+1_000_000
 
 def main():
     if len(sys.argv) > 1:
@@ -101,7 +124,15 @@ def main():
             print(f"  {tier}: TOO BIG")
     save_report(report)
     print("Saved report.json")
-
+    load_dotenv()
+    client = OpenAI(api_key=os.environ["LLM_API_KEY"], base_url=os.environ["LLM_BASE_URL"])
+    model = os.environ["LLM_MODEL"]
+    summary, usage = summarise(client, model, text)
+    print(f"\nSummary from {model}:")
+    print(summary)
+    print(f"Real tokens: {usage.prompt_tokens:,} in · {usage.completion_tokens:,} out")
+    print(f"Real cost: ${cost_of(model, usage):.4f} (estimate was {report['estimated_tokens']:,} tokens)")
+    
 main()
 CHARS_PER_TOKEN = 4
 PRICE_PER_MILLION_TOKENS = 3.00
