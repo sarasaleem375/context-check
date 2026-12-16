@@ -1,8 +1,9 @@
-"""Context Check v2_alpha: will this document fit in an AI model, and what will it cost?"""
+"""Context Check v2: will this document fit in an AI model, and what will it cost?"""
 import json
 import os
-import sys
+import argparse
 
+from certifi.__main__ import args
 import requests
 from dotenv import load_dotenv
 from openai import OpenAI
@@ -72,15 +73,27 @@ def save_report(report, path="report.json"):
     with open(path, "w", encoding="utf-8") as file:
         json.dump(report, file, indent=2)
 
-def summarise(client, model, text):
-    """Ask the AI model for a short summary. Return (summary, usage)."""
-    prompt = ("Summarise this document in 5 short bullet points.\n\n"
-            f"<document>\n{text}\n</document>")
-    response = client.chat.completions.create(
+def ask(client, model, history, question):
+    """Stream the answer to the screen, save it in the history. Return the usage (or None)."""
+    history.append({"role": "user", "content": question})
+    stream = client.chat.completions.create(
         model=model,
-        messages=[{"role": "user", "content": prompt}],
+        messages=history,
+        stream=True,
+        stream_options={"include_usage": True},
     )
-    return response.choices[0].message.content, response.usage
+    answer = ""
+    usage = None
+    for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta.content:
+            piece = chunk.choices[0].delta.content
+            print(piece, end="", flush=True)
+            answer += piece
+        if chunk.usage:
+            usage = chunk.usage
+    print()
+    history.append({"role": "assistant", "content": answer})
+    return usage
 
 def cost_of(model, usage):
     """Dollar cost of one call from the real token counts (0 if the model isn't in
@@ -90,49 +103,74 @@ PRICES)."""
 1_000_000
 
 def main():
-    if len(sys.argv) > 1:
-        source = sys.argv[1]
-    else:
-        source = input("File or web address to check: ").strip()
-    
+    load_dotenv()
+    parser = argparse.ArgumentParser(description="Chat with a document using an AI model.")
+    parser.add_argument("source", help="a .txt file or a web address")
+    parser.add_argument("--model", default=os.environ.get("LLM_MODEL"),
+                        help="which model to use (default: LLM_MODEL from .env)")
+    args = parser.parse_args()
+
     try:
-        text = load_text(source)
+        text = load_text(args.source)
     except FileNotFoundError:
-        print(f"Could not find {source}. Check the name and the folder you are in.")
+        print(f"Could not find {args.source}. Check the name and the folder you are in.")
         return
     except UnicodeDecodeError:
-        print(f"{source} doesn't look like a plain text file.")
+        print(f"{args.source} doesn't look like a plain text file.")
         return
     except requests.exceptions.RequestException as error:
-        print(f"Could not download {source}")
+        print(f"Could not download {args.source}")
         print(f"Reason: {error}")
         return
-    if not text.strip():
-        print(f"{source} is empty. There is nothing to check.")
+
+    for name in ("LLM_API_KEY", "LLM_BASE_URL"):
+        if not os.environ.get(name):
+            print(f"{name} is missing. Add it to your .env file (see .env.example).")
+            return
+
+    for name in ("LLM_API_KEY", "LLM_BASE_URL"):
+        if not os.environ.get(name):
+            print(f"{name} is missing. Add it to your .env file (see .env.example).")
+            return
+    if not args.model:
+        print("No model chosen. Add LLM_MODEL to .env or use --model.")
         return
-
-    report = build_report(source, text)
-
-    print(f"Characters: {report['characters']:,}")
-    print(f"Words: {report['words']:,}")
-    print(f"Estimated tokens: {report['estimated_tokens']:,}")
-    print(f"Estimated cost: ${report['estimated_cost_usd']:.4f}")
-    for tier, fits in report["fits"].items():
-        if fits:
-            print(f"  {tier}: fits")
-        else:
-            print(f"  {tier}: TOO BIG")
-    save_report(report)
-    print("Saved report.json")
-    load_dotenv()
-    client = OpenAI(api_key=os.environ["LLM_API_KEY"], base_url=os.environ["LLM_BASE_URL"])
-    model = os.environ["LLM_MODEL"]
-    summary, usage = summarise(client, model, text)
-    print(f"\nSummary from {model}:")
-    print(summary)
-    print(f"Real tokens: {usage.prompt_tokens:,} in · {usage.completion_tokens:,} out")
-    print(f"Real cost: ${cost_of(model, usage):.4f} (estimate was {report['estimated_tokens']:,} tokens)")
     
+    client = OpenAI(api_key=os.environ["LLM_API_KEY"], base_url=os.environ["LLM_BASE_URL"])
+    history = [{"role": "system", "content": SYSTEM_PROMPT.format(document=text)}]
+    total = 0.0
+    print(f"Loaded {len(text):,} characters. Using {args.model}. Ask a question, or type'quit'.")
+    while True:
+        question = input("\nYou: ").strip()
+        if question.lower() in ("quit", "exit", "q"):
+            break
+        if not question:
+            continue
+        print("AI: ", end="")
+        try:
+            usage = ask(client, args.model, history, question)
+        except openai.AuthenticationError:
+            print("Your API key is wrong. Check LLM_API_KEY in .env.")
+            break
+        except openai.RateLimitError:
+            print("Too many requests (or the free quota is used up). Wait a minute and try again.")
+            history.pop()
+            continue
+        except openai.APIStatusError as error:
+            print(f"The provider returned an error ({error.status_code}): {error.message}")
+            history.pop()
+            continue
+        except openai.APIConnectionError:
+            print("Could not reach the provider. Check your internet connection and LLM_BASE_URL.")
+        history.pop()
+        continue
+        if usage:
+            cost = cost_of(args.model, usage)
+            total += cost
+            print(f"[{usage.prompt_tokens:,} in · {usage.completion_tokens:,} out · "
+                f"${cost:.4f} · total ${total:.4f}]")
+    print(f"Session cost: ${total:.4f}")  
+
 main()
 CHARS_PER_TOKEN = 4
 PRICE_PER_MILLION_TOKENS = 3.00
