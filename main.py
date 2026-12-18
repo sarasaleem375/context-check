@@ -1,7 +1,7 @@
-"""Context Check v2-beta: will this document fit in an AI model, and what will it cost?"""
+"""Context Check v2: will this document fit in an AI model, and what will it cost?"""
 import json
 import os
-import sys
+import argparse
 
 import openai
 import requests
